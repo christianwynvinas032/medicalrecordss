@@ -14,4 +14,10 @@ export default defineConfig({
   build: {
     outDir: 'dist',
   },
+  preview: {
+    allowedHosts: ['medicalrecords.onrender.com'],
+  },
+  server: {
+    allowedHosts: ['medicalrecords.onrender.com'],
+  },
 });
