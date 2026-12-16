@@ -6,3 +6,6 @@ dist/
 # Backend
 server/node_modules/
 server/.env
+
+# Backups
+*.bak
