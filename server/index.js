@@ -13,6 +13,9 @@ const MONGODB_URI = process.env.MONGODB_URI;
 // Accepts either variable name (Render uses DB_NAME)
 const DB_NAME = process.env.MONGODB_DB_NAME || process.env.DB_NAME || 'medilink_lab_dev';
 
+// Send an `id` field with every document (the frontend uses `id`, MongoDB uses `_id`)
+mongoose.set('toJSON', { virtuals: true });
+
 // --- MODELS ---
 const UserSchema = new mongoose.Schema({
   username: { type: String, required: true, unique: true },
@@ -62,6 +65,7 @@ function toFrontend(doc) {
   }
   return {
     ...o,
+    id: String(o._id),
     name: o.name || fullName,
     birth,
     contact: o.contact || o.contactNo || '',
@@ -72,6 +76,7 @@ function toFrontend(doc) {
 function toDb(body) {
   const data = { ...body };
   delete data._id;
+  delete data.id;
   delete data.__v;
 
   if (data.name) {
@@ -190,6 +195,15 @@ function getModel(table) {
   return models[table];
 }
 
+// --- DATE RULES (server clock, Philippine time) ---
+const TODAY_ONLY = ['records', 'services', 'prescriptions'];
+function dateError(table, date) {
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
+  if (TODAY_ONLY.includes(table) && date !== today) return `Date must be today (${today}).`;
+  if (table === 'appointments' && !(date >= today)) return `Date cannot be in the past (today is ${today}).`;
+  return null;
+}
+
 app.get('/api/:table', async (req, res) => {
   try {
     const model = getModel(req.params.table);
@@ -205,6 +219,8 @@ app.post('/api/:table', async (req, res) => {
   try {
     const model = getModel(req.params.table);
     if (!model) return res.status(404).json({ error: 'Table not found' });
+    const invalid = dateError(req.params.table, req.body.date);
+    if (invalid) return res.status(400).json({ error: invalid });
     const newItem = new model(req.body);
     await newItem.save();
     res.status(201).json(newItem);
@@ -217,6 +233,14 @@ app.put('/api/:table/:id', async (req, res) => {
   try {
     const model = getModel(req.params.table);
     if (!model) return res.status(404).json({ error: 'Table not found' });
+    // An old entry can keep its original date; only a changed date is checked
+    if (req.body.date !== undefined) {
+      const current = await model.findById(req.params.id);
+      if (current && current.get('date') !== req.body.date) {
+        const invalid = dateError(req.params.table, req.body.date);
+        if (invalid) return res.status(400).json({ error: invalid });
+      }
+    }
     const updated = await model.findByIdAndUpdate(req.params.id, req.body, { new: true });
     res.json(updated);
   } catch (error) {

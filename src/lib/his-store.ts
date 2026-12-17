@@ -13,7 +13,9 @@ export type DB = { patients: Patient[]; records: Record_[]; appointments: Appoin
 export type Table = Exclude<keyof DB, "logs">;
 
 const KEY = "his-db-v1";
-const today = new Date().toISOString().slice(0, 10);
+// Today's date on this device (toISOString() gives UTC, which is yesterday before 8 AM in the Philippines)
+export const todayStr = () => new Date().toLocaleDateString("en-CA");
+const today = todayStr();
 const seed: DB = {
   users: [
     { id: "u1", username: "admin", password: "admin123", name: "System Admin", role: "Admin", active: true },
@@ -77,11 +79,16 @@ export const store = {
     const url = row.id ? `/api/${t}/${row.id}` : `/api/${t}`;
     
     try {
-      await fetch(url, {
+      const saved = await fetch(url, {
         method: method,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(row)
       });
+      if (!saved.ok) {
+        const body = await saved.json().catch(() => ({}));
+        alert(body.error ?? "Could not save.");
+        return;
+      }
       // Refresh data from backend
       const res = await fetch(`/api/${t}`);
       const data = await res.json();

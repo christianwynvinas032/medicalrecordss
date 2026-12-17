@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { Activity, CalendarDays, ClipboardList, FileText, LayoutDashboard, LogOut, Pill, Printer, Shield, Stethoscope, Users, UserCog, Pencil, Trash2, Plus, Eye, EyeOff } from "lucide-react";
-import { useHIS, store, ACCESS, type DB, type Table } from "@/lib/his-store";
+import { useHIS, store, todayStr, ACCESS, type DB, type Table } from "@/lib/his-store";
 import { HISLogin } from "@/components/his-login";
 
 export const Route = createFileRoute("/")({
@@ -104,7 +104,7 @@ function Login() {
 }
 
 function Dash({ db }: { db: DB }) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = todayStr();
   const stats = [["Patients", db.patients.length, Users], ["Records", db.records.length, FileText], ["Today's appointments", db.appointments.filter((a) => a.date === today).length, CalendarDays], ["Prescriptions", db.prescriptions.length, Pill]] as const;
   return (
     <div className="space-y-6">
@@ -119,18 +119,28 @@ function Dash({ db }: { db: DB }) {
   );
 }
 
-const pname = (db: DB, id: string) => db.patients.find((p) => p.id === id)?.name ?? "—";
+// Older entries saved the patient's name instead of the ID, so match either one
+const findPatient = (db: DB, ref: string) => db.patients.find((p) => p.id === ref) ?? db.patients.find((p) => p.name === ref);
+const pname = (db: DB, ref: string) => findPatient(db, ref)?.name ?? "—";
 
 function Crud({ db, mod }: { db: DB; mod: string }) {
   const m = MODS[mod]!; const t = m.table!; const fields = m.fields!;
   const [edit, setEdit] = useState<any | null>(null); const [q, setQ] = useState("");
+  // Birthdate: not in the future. Appointments: today onward. Other entries: today only.
+  const dateLimits = (f: F) => {
+    const today = todayStr();
+    if (f.k === "birth") return { max: today };
+    const original = edit?.id ? (db[t] as any[]).find((r) => r.id === edit.id)?.[f.k] : undefined;
+    if (t === "appointments") return { min: original && original < today ? original : today };
+    return original ? { min: original, max: original } : { min: today, max: today };
+  };
   const rows = (db[t] as any[]).filter((r) => JSON.stringify(r).toLowerCase().includes(q.toLowerCase()) || pname(db, r.patientId).toLowerCase().includes(q.toLowerCase()));
   const show = (f: F, r: any) => f.type === "patient" ? pname(db, r[f.k]) : f.type === "password" ? "••••" : String(r[f.k] ?? "");
   return (
     <div className="space-y-4">
       <div className="flex gap-3">
         <input className={`${input} max-w-xs`} placeholder="Search…" value={q} onChange={(e) => setQ(e.target.value)} />
-        <button className={btn} onClick={() => setEdit(Object.fromEntries(fields.filter((f) => f.opts).map((f) => [f.k, f.opts![0]])))}><Plus size={16} /> Add</button>
+        <button className={btn} onClick={() => setEdit(Object.fromEntries(fields.filter((f) => f.opts || f.k === "date").map((f) => [f.k, f.opts?.[0] ?? todayStr()])))}><Plus size={16} /> Add</button>
       </div>
       {edit && (
         <form className="grid gap-3 rounded-xl border bg-card p-5 sm:grid-cols-2" onSubmit={(e) => { e.preventDefault(); const r = { ...edit }; if (t === "users") r.active = String(r.active ?? "true") === "true"; store.save(t, r); setEdit(null); }}>
@@ -140,7 +150,7 @@ function Crud({ db, mod }: { db: DB; mod: string }) {
                 <select required className={input} value={edit[f.k] ?? ""} onChange={(e) => setEdit({ ...edit, [f.k]: e.target.value })}><option value="">Select…</option>{db.patients.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
               ) : f.opts ? (
                 <select className={input} value={String(edit[f.k] ?? f.opts[0])} onChange={(e) => setEdit({ ...edit, [f.k]: e.target.value })}>{f.opts.map((o) => <option key={o}>{o}</option>)}</select>
-              ) : <input required className={input} type={f.type ?? "text"} value={edit[f.k] ?? ""} onChange={(e) => setEdit({ ...edit, [f.k]: e.target.value })} />}
+              ) : <input required className={input} type={f.type ?? "text"} {...(f.type === "date" ? dateLimits(f) : {})} value={edit[f.k] ?? ""} onChange={(e) => setEdit({ ...edit, [f.k]: e.target.value })} />}
             </label>
           ))}
           <div className="flex gap-2 sm:col-span-2"><button className={btn}>Save</button><button type="button" className="rounded-md border px-3 py-2 text-sm" onClick={() => setEdit(null)}>Cancel</button></div>
@@ -154,7 +164,7 @@ function Crud({ db, mod }: { db: DB; mod: string }) {
               <tr key={r.id} className="border-t">
                 {fields.map((f) => <td key={f.k} className="px-4 py-2 text-foreground">{show(f, r)}</td>)}
                 <td className="whitespace-nowrap px-4 py-2 text-right">
-                  <button aria-label="Edit" className="p-1 text-muted-foreground hover:text-primary" onClick={() => setEdit(r)}><Pencil size={15} /></button>
+                  <button aria-label="Edit" className="p-1 text-muted-foreground hover:text-primary" onClick={() => setEdit(r.patientId ? { ...r, patientId: findPatient(db, r.patientId)?.id ?? "" } : r)}><Pencil size={15} /></button>
                   <button aria-label="Delete" className="p-1 text-muted-foreground hover:text-destructive" onClick={() => confirm("Delete this entry?") && store.remove(t, r.id)}><Trash2 size={15} /></button>
                 </td>
               </tr>
